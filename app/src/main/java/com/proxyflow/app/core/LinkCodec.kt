@@ -69,6 +69,7 @@ object LinkCodec {
                     name = fragment.ifEmpty { "SOCKS5 $host" }, protocol = Protocol.SOCKS5, host = host, port = port,
                     authEnabled = u.isNotEmpty(), username = u, password = p,
                     dnsMode = if (scheme == "socks5" && query["dns"] == "local") DnsMode.LOCAL else DnsMode.REMOTE,
+                    udpEnabled = query["udp"]?.lowercase() !in setOf("0", "false", "off", "no"),
                 )
             }
             "http" -> {
@@ -135,8 +136,12 @@ object LinkCodec {
             Protocol.HTTP, Protocol.SOCKS5 -> {
                 val scheme = if (p.protocol == Protocol.HTTP) "http" else "socks5"
                 val auth = if (includeSecrets && p.hasAuth) "${percentEncode(p.username)}:${percentEncode(p.password)}@" else ""
-                val dns = if (p.dnsMode == DnsMode.LOCAL) "?dns=local" else ""
-                "$scheme://$auth$hp$dns#$name"
+                val params = buildList {
+                    if (p.dnsMode == DnsMode.LOCAL) add("dns=local")
+                    if (p.protocol == Protocol.SOCKS5 && !p.udpEnabled) add("udp=0")
+                }
+                val q = if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
+                "$scheme://$auth$hp$q#$name"
             }
             Protocol.OPENVPN -> p.ovpnConfig
             Protocol.VLESS -> {

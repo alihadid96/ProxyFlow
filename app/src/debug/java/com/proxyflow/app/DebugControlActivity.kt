@@ -45,6 +45,13 @@ class DebugControlActivity : ComponentActivity() {
                         ProxyVpnService.connect(this@DebugControlActivity, id)
                     }
                     "disconnect" -> ProxyVpnService.disconnect(this@DebugControlActivity)
+                    "test" -> {
+                        val p = LinkCodec.parse(intent.getStringExtra("link") ?: error("link required"))
+                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.proxyflow.app.core.ProxyTester.test(this@DebugControlActivity, p, app.settings.current())
+                        }
+                        Log.i("ProxyFlowState", "TEST tcp=${r.latencyMs} error=${r.error} udp=${r.udp}")
+                    }
                 }
             } catch (e: Exception) {
                 Log.i("ProxyFlowState", "STATE CONTROL_ERROR ${e.message}")

@@ -51,8 +51,31 @@ private fun InputStream.readFully(n: Int): ByteArray {
     return buf
 }
 
-/** RFC 1928 / RFC 1929 SOCKS5 client (CONNECT command). */
+/** Address returned by a SOCKS5 server in its reply (BND.ADDR / BND.PORT). */
+data class BoundAddress(val host: String, val port: Int)
+
+/** Outcome of a real UDP ASSOCIATE test. */
+data class UdpTestResult(
+    val ok: Boolean,
+    val ms: Int = -1,
+    /** The server announced a relay address that is not reachable (NAT / private IP); the server's own IP worked. */
+    val needsFix: Boolean = false,
+    val announced: String = "",
+    val error: String? = null,
+) {
+    /** Compact form stored with the profile: ok:<ms> | fixed:<ms> | fail:<reason>. */
+    fun encode(): String = when {
+        ok && needsFix -> "fixed:$ms"
+        ok -> "ok:$ms"
+        else -> "fail:${error ?: "UDP failed"}"
+    }
+}
+
+/** RFC 1928 / RFC 1929 SOCKS5 client (CONNECT and UDP ASSOCIATE). */
 object Socks5Client {
+    const val CMD_CONNECT = 1
+    const val CMD_UDP_ASSOCIATE = 3
+
     fun connect(
         proxyHost: String, proxyPort: Int, username: String?, password: String?,
         destHost: String, destPort: Int, timeoutMs: Int,
@@ -60,7 +83,7 @@ object Socks5Client {
         val s = openTcp(proxyHost, proxyPort, timeoutMs)
         try {
             handshake(s, username, password)
-            request(s, destHost, destPort)
+            request(s, CMD_CONNECT, destHost, destPort)
             return s
         } catch (e: java.net.SocketTimeoutException) {
             s.close(); throw ProxyException("SOCKS5 proxy did not answer in time", ProxyException.Kind.TIMEOUT)
@@ -99,11 +122,11 @@ object Socks5Client {
         }
     }
 
-    private fun request(s: Socket, host: String, port: Int) {
+    private fun request(s: Socket, cmd: Int, host: String, port: Int): BoundAddress {
         val out = s.getOutputStream()
         val inp = s.getInputStream()
         val req = ByteArrayOutputStream()
-        req.write(byteArrayOf(5, 1, 0))
+        req.write(byteArrayOf(5, cmd.toByte(), 0))
         when {
             AddressUtil.isIpv4(host) -> { req.write(1); req.write(InetAddress.getByName(host).address) }
             AddressUtil.isIpv6(host) -> { req.write(4); req.write(InetAddress.getByName(host).address) }
@@ -116,14 +139,113 @@ object Socks5Client {
         out.write(req.toByteArray()); out.flush()
         val head = inp.readFully(4)
         val rep = head[1].toInt() and 0xFF
-        if (rep != 0) throw ProxyException("SOCKS5 CONNECT failed: " + replyText(rep), ProxyException.Kind.TARGET)
-        when (head[3].toInt()) {
-            1 -> inp.readFully(4 + 2)
-            4 -> inp.readFully(16 + 2)
-            3 -> { val len = inp.readFully(1)[0].toInt() and 0xFF; inp.readFully(len + 2) }
+        if (rep != 0) {
+            if (cmd == CMD_UDP_ASSOCIATE)
+                throw ProxyException("The SOCKS5 server does not support UDP (UDP ASSOCIATE ${replyText(rep)})", ProxyException.Kind.TARGET)
+            throw ProxyException("SOCKS5 CONNECT failed: " + replyText(rep), ProxyException.Kind.TARGET)
+        }
+        val host = when (head[3].toInt()) {
+            1 -> InetAddress.getByAddress(inp.readFully(4)).hostAddress!!
+            4 -> InetAddress.getByAddress(inp.readFully(16)).hostAddress!!
+            3 -> { val len = inp.readFully(1)[0].toInt() and 0xFF; String(inp.readFully(len), Charsets.UTF_8) }
             else -> throw ProxyException("SOCKS5 reply has an invalid address type")
         }
+        val pb = inp.readFully(2)
+        return BoundAddress(host, ((pb[0].toInt() and 0xFF) shl 8) or (pb[1].toInt() and 0xFF))
     }
+
+    /**
+     * Real UDP test: UDP ASSOCIATE, then a DNS query to [target] sent through the server's UDP relay.
+     * Many servers behind NAT announce a private relay address (e.g. a cloud VM's internal IP); in that case
+     * the server's public IP is tried with the announced port and [UdpTestResult.needsFix] is reported.
+     */
+    fun udpTest(
+        proxyHost: String, proxyPort: Int, username: String?, password: String?, timeoutMs: Int,
+        target: InetSocketAddress = InetSocketAddress(InetAddress.getByName("1.1.1.1"), 53),
+    ): UdpTestResult {
+        val proxyIp = try { InetAddress.getByName(proxyHost) } catch (e: Exception) {
+            return UdpTestResult(false, error = "Cannot resolve proxy host \"$proxyHost\"")
+        }
+        val control = try {
+            openTcp(proxyIp.hostAddress!!, proxyPort, timeoutMs).also { handshake(it, username, password) }
+        } catch (e: ProxyException) { return UdpTestResult(false, error = e.message)
+        } catch (e: Exception) { return UdpTestResult(false, error = "SOCKS5 handshake failed: ${e.message ?: e.javaClass.simpleName}") }
+        try {
+            val bnd = try {
+                request(control, CMD_UDP_ASSOCIATE, "0.0.0.0", 0)
+            } catch (e: ProxyException) {
+                return UdpTestResult(false, error = e.message)
+            } catch (e: java.io.IOException) {
+                return UdpTestResult(false, error = "The SOCKS5 server does not support UDP (it closed the connection on UDP ASSOCIATE)")
+            }
+            val announced = AddressUtil.hostPort(bnd.host, bnd.port)
+            val bndIp = runCatching { InetAddress.getByName(bnd.host) }.getOrNull()
+            val isAny = bndIp == null || bndIp.isAnyLocalAddress
+            val bndUnusable = bndIp != null && (bndIp.isLoopbackAddress || bndIp.isSiteLocalAddress || bndIp.isLinkLocalAddress)
+            val proxyPrivate = proxyIp.isLoopbackAddress || proxyIp.isSiteLocalAddress || proxyIp.isLinkLocalAddress
+            // Candidate relay addresses, most likely first. "fix" = we had to replace the announced address.
+            val candidates = mutableListOf<Pair<InetAddress, Boolean>>()
+            when {
+                isAny -> candidates += proxyIp to false // standard: 0.0.0.0 means "the address you connected to"
+                bndIp == proxyIp -> candidates += bndIp to false
+                // A loopback relay address from a remote server can never be right.
+                bndIp!!.isLoopbackAddress && !proxyIp.isLoopbackAddress -> candidates += proxyIp to true
+                bndUnusable && !proxyPrivate -> { candidates += proxyIp to true; candidates += bndIp!! to false }
+                else -> { candidates += bndIp!! to false; candidates += proxyIp to true }
+            }
+            val perTry = (timeoutMs / candidates.size).coerceIn(1500, 5000)
+            var lastErr = "no UDP reply"
+            for ((relay, fix) in candidates) {
+                try {
+                    val ms = udpRoundTrip(InetSocketAddress(relay, bnd.port), target, perTry)
+                    return UdpTestResult(true, ms, needsFix = fix, announced = announced)
+                } catch (e: java.net.SocketTimeoutException) {
+                    lastErr = "no UDP reply from relay $announced (server or firewall blocks the UDP relay)"
+                } catch (e: Exception) {
+                    lastErr = e.message ?: e.javaClass.simpleName
+                }
+            }
+            return UdpTestResult(false, announced = announced, error = lastErr)
+        } finally {
+            runCatching { control.close() }
+        }
+    }
+
+    /** Sends one DNS query through a SOCKS5 UDP relay and waits for the matching answer. */
+    private fun udpRoundTrip(relay: InetSocketAddress, target: InetSocketAddress, timeoutMs: Int): Int {
+        val id = (System.nanoTime() and 0xFFFF).toInt()
+        val query = dnsQuery(id, "www.google.com")
+        val header = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0, 0, 0))
+            val a = target.address.address
+            write(if (a.size == 4) 1 else 4); write(a)
+            write(target.port shr 8 and 0xFF); write(target.port and 0xFF)
+        }.toByteArray()
+        java.net.DatagramSocket().use { ds ->
+            ds.soTimeout = timeoutMs
+            val pkt = header + query
+            val start = System.nanoTime()
+            ds.send(java.net.DatagramPacket(pkt, pkt.size, relay))
+            val buf = ByteArray(2048)
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                val dp = java.net.DatagramPacket(buf, buf.size)
+                ds.receive(dp)
+                val off = when (buf[3].toInt()) { 1 -> 10; 4 -> 22; 3 -> 7 + (buf[4].toInt() and 0xFF); else -> continue }
+                if (dp.length >= off + 2 && ((buf[off].toInt() and 0xFF) shl 8 or (buf[off + 1].toInt() and 0xFF)) == id) {
+                    return ((System.nanoTime() - start) / 1_000_000).toInt()
+                }
+            }
+            throw java.net.SocketTimeoutException("no matching UDP reply")
+        }
+    }
+
+    fun dnsQuery(id: Int, name: String): ByteArray = ByteArrayOutputStream().apply {
+        write(id shr 8 and 0xFF); write(id and 0xFF)
+        write(byteArrayOf(1, 0, 0, 1, 0, 0, 0, 0, 0, 0)) // RD, QDCOUNT=1
+        name.split('.').forEach { label -> val b = label.toByteArray(); write(b.size); write(b) }
+        write(byteArrayOf(0, 0, 1, 0, 1)) // root, QTYPE=A, QCLASS=IN
+    }.toByteArray()
 
     private fun replyText(code: Int) = when (code) {
         1 -> "general server failure"

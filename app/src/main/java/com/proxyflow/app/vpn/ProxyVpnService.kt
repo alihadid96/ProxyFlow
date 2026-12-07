@@ -195,6 +195,33 @@ class ProxyVpnService : VpnService() {
                 }
             }
 
+            xrayProfile = null
+            udpFixer?.stop(); udpFixer = null
+            when (p.protocol) {
+                Protocol.HTTP -> setUdp("Blocked — HTTP proxies can only carry TCP; apps fall back to TCP", false)
+                Protocol.VLESS -> setUdp("Carried by VLESS", true)
+                Protocol.SOCKS5 -> if (!p.udpEnabled) {
+                    setUdp("Off for this profile — apps fall back to TCP", false)
+                } else {
+                    VpnState.setStatus { it.copy(message = "Checking SOCKS5 UDP relay…") }
+                    val u = ProxyTester.socksUdp(p, timeoutMs)
+                    when {
+                        u.ok && !u.needsFix -> setUdp("Relayed by the SOCKS5 server (UDP ASSOCIATE, ${u.ms} ms)", true)
+                        u.ok -> {
+                            // Server announced an unreachable (NAT/private) relay address; correct it locally.
+                            val ip = java.net.InetAddress.getByName(p.host.trim())
+                            udpFixer = com.proxyflow.app.core.SocksUdpFixer(ip, p.port) { VpnState.log(it) }.start()
+                            setUdp("Relayed (${u.ms} ms) — the server announced ${u.announced}, corrected to ${ip.hostAddress}", true)
+                        }
+                        else -> {
+                            xrayProfile = p.copy(udpEnabled = false)
+                            setUdp("Blocked — ${u.error}. Apps fall back to TCP", false)
+                        }
+                    }
+                }
+                Protocol.OPENVPN -> Unit
+            }
+
             val ib = XrayProcess.newInbound()
             inbound = ib
             startXray(p, ib)
@@ -251,6 +278,7 @@ class ProxyVpnService : VpnService() {
         ovpnAttempt = 0
         ovLastIn = 0; ovLastOut = 0; ovBaseIn = 0; ovBaseOut = 0; ovLastT = System.nanoTime()
         launchOvpnEngine(p)
+        setUdp("Carried by OpenVPN", true)
         active = true
         VpnState.log("Starting OpenVPN for ${p.displayServer()}")
         registerNetworkCallback()
@@ -263,6 +291,11 @@ class ProxyVpnService : VpnService() {
                 lock.withLock { failSession("Could not connect to the OpenVPN server within ${limitSec}s ($last)") }
             }
         }
+    }
+
+    private fun setUdp(status: String, ok: Boolean) {
+        VpnState.log("UDP: $status")
+        VpnState.setMeasure { it.copy(udpStatus = status, udpOk = ok) }
     }
 
     private fun launchOvpnEngine(p: ProxyProfile) {
@@ -462,10 +495,15 @@ class ProxyVpnService : VpnService() {
         }
     } catch (_: Exception) { -1 }
 
+    /** Profile as given to Xray this session (SOCKS5 UDP may be switched off if the server lacks UDP). */
+    private var xrayProfile: ProxyProfile? = null
+    private var udpFixer: com.proxyflow.app.core.SocksUdpFixer? = null
+
     private fun startXray(p: ProxyProfile, ib: LocalInbound) {
+        val eff = xrayProfile ?: p
         val x = XrayProcess(this, p.secretValues() + ib.pass) { VpnState.log(it) }
         xray = x
-        x.start(XrayConfigBuilder.build(p, settings, ib))
+        x.start(XrayConfigBuilder.build(eff, settings, ib, socksEndpoint = udpFixer?.let { "127.0.0.1" to it.port }))
         x.awaitReady(ib.port)
         startWatchdog(x)
     }
@@ -823,6 +861,9 @@ class ProxyVpnService : VpnService() {
         oldXray?.stop()
         ovpn?.stop()
         ovpn = null
+        udpFixer?.stop()
+        udpFixer = null
+        xrayProfile = null
         synchronized(availableNetworks) { availableNetworks.clear() }
         runCatching { tun?.close() }
         tun = null

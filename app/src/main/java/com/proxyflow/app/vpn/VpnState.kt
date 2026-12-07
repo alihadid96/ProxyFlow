@@ -41,6 +41,9 @@ data class Measurements(
     val serverRttMs: Int = -1,
     val measuredAt: Long = 0,
     val measuring: Boolean = false,
+    /** How UDP is handled in this session, in plain words (set at connect). */
+    val udpStatus: String? = null,
+    val udpOk: Boolean = false,
 )
 
 /** Process-wide connection state shared by the VPN service and the UI. */

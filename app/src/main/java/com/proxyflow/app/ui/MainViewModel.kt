@@ -105,7 +105,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             testSlots.withPermit {
                 val r = withContext(Dispatchers.IO) { ProxyTester.test(app, p, settings.value) }
-                app.profiles.setTestResult(p.id, r.latencyMs, r.error)
+                app.profiles.setTestResult(p.id, r.latencyMs, r.error, r.udp)
             }
         } finally {
             _testing.value = _testing.value - p.id

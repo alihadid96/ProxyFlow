@@ -30,8 +30,8 @@ class ProfileRepository(private val dao: ProfileDao) {
 
     suspend fun rename(id: Long, name: String) = dao.rename(id, name)
     suspend fun delete(id: Long) = dao.delete(id)
-    suspend fun setTestResult(id: Long, latency: Int, error: String?) =
-        dao.setTestResult(id, latency, error, System.currentTimeMillis())
+    suspend fun setTestResult(id: Long, latency: Int, error: String?, udp: String? = null) =
+        dao.setTestResult(id, latency, error, udp, System.currentTimeMillis())
 
     private fun ProxyProfile.toEntity() = ProfileEntity(
         id = id,
@@ -44,6 +44,7 @@ class ProfileRepository(private val dao: ProfileDao) {
         lastLatencyMs = lastLatencyMs,
         lastTestError = lastTestError,
         lastTestAt = lastTestAt,
+        lastUdpResult = lastUdpResult,
     )
 
     private fun ProfileEntity.toProfile(): ProxyProfile {
@@ -57,6 +58,7 @@ class ProfileRepository(private val dao: ProfileDao) {
         return ProxyProfile(
             id = id, name = name, protocol = Protocol.from(protocol), host = host, port = port,
             lastLatencyMs = lastLatencyMs, lastTestError = lastTestError, lastTestAt = lastTestAt,
+            lastUdpResult = lastUdpResult,
         ).withPublicJson(publicConfig).withSecretJson(secretsJson)
     }
 }

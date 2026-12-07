@@ -139,6 +139,60 @@ check() { # name yes|no detail
 }
 seen_gstatic() { grep -q "www.gstatic.com:80" $W/access.log && echo yes || echo no; }
 
+probe_udp() { # one UDP request (NTP to time.google.com:123) from the separate test app
+  adb shell am force-stop com.proxyflow.probe
+  local before; before=$(adb logcat -d -s ProxyFlowProbe:I | grep -c UDP_PROBE)
+  adb shell am start -n com.proxyflow.probe/.ProbeActivity --es mode udp > /dev/null
+  for _ in $(seq 1 20); do
+    if [ "$(adb logcat -d -s ProxyFlowProbe:I | grep -c UDP_PROBE)" -gt "$before" ]; then
+      adb logcat -d -s ProxyFlowProbe:I | grep UDP_PROBE | tail -1 | sed 's/.*ProxyFlowProbe: //'; return
+    fi
+    sleep 1
+  done
+  echo "UDP_PROBE_TIMEOUT"
+}
+udp_seen() { grep -qE "udp:[^ ]+:123" $W/access.log && echo yes || echo no; }
+udp_status() { adb logcat -d -s ProxyFlowLog:I | grep "UDP: " | tail -1 | sed 's/.*UDP: //'; }
+
+# udp_case name link expect(ok|blocked) status-regex [proof: xray|none]
+udp_case() {
+  local name=$1 link=$2 expect=$3 want=$4 proof=${5:-xray}
+  KEEP=1 run_case "$name — TCP" ok xray link "$link"
+  local st; st=$(udp_status)
+  : | sudo tee $W/access.log > /dev/null
+  local r; r=$(probe_udp); sleep 2
+  local seen; seen=$(udp_seen)
+  local okk=no
+  if [ "$expect" = ok ]; then
+    [[ $r == "UDP_PROBE ok"* ]] && { [ "$proof" = none ] || [ "$seen" = yes ]; } && echo "$st" | grep -qiE "$want" && okk=yes
+  else
+    [[ $r != "UDP_PROBE ok"* && $seen == no ]] && echo "$st" | grep -qiE "$want" && okk=yes
+  fi
+  check "$name — UDP" $okk "app said: '$st'; test app: '$r'; UDP seen at the proxy server: $seen"
+  disconnect
+}
+
+# profile_test name link expect-regex   (the "Test" button logic, run on the device)
+profile_test() {
+  adb logcat -c
+  adb shell "am start -n $CTL --es cmd test --es link '$2'" > /dev/null
+  local l=""
+  for _ in $(seq 1 30); do l=$(adb logcat -d -s ProxyFlowState:I | grep "TEST " | tail -1); [ -n "$l" ] && break; sleep 1; done
+  l=${l#*TEST }
+  check "$1" $(echo "$l" | grep -qE "$3" && echo yes || echo no) "$l"
+}
+
+# ---- SOCKS5 + UDP ----
+profile_test "Profile test: SOCKS5 UDP behind NAT (relay corrected)" "socks5://suser:spass@10.0.2.2:11080#t1" "error=null udp=fixed:[0-9]+"
+profile_test "Profile test: SOCKS5 UDP standard relay"               "socks5://10.0.2.2:11082#t2" "error=null udp=ok:[0-9]+"
+profile_test "Profile test: SOCKS5 server without UDP"               "socks5://10.0.2.2:11083#t3" "error=null udp=fail:.*does not support UDP"
+udp_case "SOCKS5 + UDP, server behind NAT"        "socks5://suser:spass@10.0.2.2:11080#ci-udp-nat" ok "Relayed.*corrected"
+udp_case "SOCKS5 + UDP, standard relay"           "socks5://10.0.2.2:11082#ci-udp"                 ok "Relayed by the SOCKS5 server"
+udp_case "SOCKS5 server without UDP"              "socks5://10.0.2.2:11083#ci-noudp"               blocked "Blocked.*does not support UDP"
+udp_case "SOCKS5 with UDP switched off (udp=0)"   "socks5://10.0.2.2:11082?udp=0#ci-udpoff"        blocked "Off for this profile"
+udp_case "HTTP proxy: UDP blocked, no leak"       "http://huser:hpass@10.0.2.2:18080#ci-http-udp"  blocked "Blocked.*HTTP"
+udp_case "VLESS carries UDP"                      "vless://$UUID@10.0.2.2:14443?type=tcp&security=none#ci-vless-udp" ok "Carried by VLESS"
+
 # ---- Switching between Wi-Fi and mobile data while connected (VLESS) ----
 KEEP=1 run_case "VLESS before network switch" ok xray link "vless://$UUID@10.0.2.2:14443?type=tcp&security=none#ci-switch"
 adb shell svc wifi disable; sleep 10

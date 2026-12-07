@@ -112,7 +112,8 @@ fun DetailsScreen(vm: MainViewModel, onBack: () -> Unit) {
                             PerAppMode.ONLY_SELECTED -> "Only ${settings.selectedApps.size} selected"
                         })
                         InfoRow("LAN traffic", if (settings.bypassLan) "Direct" else "Proxied")
-                        InfoRow("UDP", when (profile?.protocol) {
+                        if (measure.udpStatus != null) InfoRow("UDP", measure.udpStatus!!, if (measure.udpOk) com.proxyflow.app.ui.theme.Success else com.proxyflow.app.ui.theme.Warning)
+                        else InfoRow("UDP", when (profile?.protocol) {
                             Protocol.HTTP -> "Not supported by HTTP proxies (blocked)"
                             Protocol.SOCKS5 -> "SOCKS5 UDP ASSOCIATE"
                             Protocol.VLESS -> "VLESS UDP over the tunnel"

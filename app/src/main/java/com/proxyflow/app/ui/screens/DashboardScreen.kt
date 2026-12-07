@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -231,6 +232,8 @@ fun DashboardScreen(
                     if (connected && measure.urlLatencyMs >= 0) "${measure.urlLatencyMs} ms" else "—")
                 MetricLine(Icons.Filled.Dns, "Server RTT (TCP)",
                     if (connected && measure.serverRttMs >= 0) "${measure.serverRttMs} ms" else "—")
+                MetricLine(Icons.Filled.SwapVert, "UDP",
+                    when { !connected || measure.udpStatus == null -> "—"; measure.udpOk -> "Working"; else -> "Blocked (TCP only)" })
                 TextButton(onClick = onDetails, modifier = Modifier.align(Alignment.End)) {
                     Text("Connection details")
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)

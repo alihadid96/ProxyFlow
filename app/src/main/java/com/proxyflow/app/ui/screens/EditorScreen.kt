@@ -265,9 +265,20 @@ private fun HttpSocksFields(p: ProxyProfile, timeoutText: String, onTimeout: (St
             keyboardType = KeyboardType.Number, placeholder = "Use global setting")
         if (p.protocol == Protocol.HTTP) {
             WarningBox("HTTP proxies only tunnel TCP (CONNECT). UDP traffic such as QUIC or games is blocked so apps fall back to TCP; DNS is carried over TCP/DoH through the proxy.")
-        } else {
-            Text("UDP is relayed with SOCKS5 UDP ASSOCIATE when the server supports it.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+    if (p.protocol == Protocol.SOCKS5) {
+        SectionTitle("UDP")
+        GlassCard {
+            SwitchRow("UDP relay (UDP ASSOCIATE)", p.udpEnabled, { update(p.copy(udpEnabled = it)) },
+                subtitle = if (p.udpEnabled) "Voice/video calls, games, QUIC and other UDP traffic go through the SOCKS5 server"
+                else "UDP is blocked; apps fall back to TCP where they can")
+            Text(
+                "ProxyFlow checks the server's UDP relay every time you connect. If the server doesn't support UDP, " +
+                    "UDP is blocked for that session (no leak) and the reason is shown on the dashboard. Servers behind NAT " +
+                    "that announce an internal relay address are corrected automatically.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -16,6 +16,8 @@ cat > upstream.json <<JSON
   "inbounds": [
     {"port": 18080, "listen": "0.0.0.0", "protocol": "http", "settings": {"accounts": [{"user": "huser", "pass": "hpass"}]}},
     {"port": 11080, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "suser", "pass": "spass"}], "udp": true}},
+    {"port": 11082, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "noauth", "udp": true, "ip": "0.0.0.0"}},
+    {"port": 11083, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "noauth", "udp": false}},
     {"port": 14443, "listen": "0.0.0.0", "protocol": "vless", "settings": {"clients": [{"id": "$UUID"}], "decryption": "none"}},
     {"port": 14444, "listen": "0.0.0.0", "protocol": "vless", "settings": {"clients": [{"id": "$UUID"}], "decryption": "none"},
      "streamSettings": {"network": "ws", "wsSettings": {"path": "/ws"}}}

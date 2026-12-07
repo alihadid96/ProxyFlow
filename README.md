@@ -5,7 +5,7 @@ ProxyFlow sends **all of your phone's traffic** (or only the apps you pick) thro
 | Protocol | Auth | TCP | UDP | DNS |
 |---|---|---|---|---|
 | HTTP (CONNECT) | none / username + password (Basic) | ✅ | ❌ blocked (HTTP proxies can't carry UDP), so apps fall back to TCP | through the proxy over DoH/TCP |
-| SOCKS5 | none / username + password (RFC 1929) | ✅ | ✅ UDP ASSOCIATE, if the server supports it | remote or local |
+| SOCKS5 | none / username + password (RFC 1929) | ✅ | ✅ UDP ASSOCIATE (can be switched off per profile), checked on every connect, NAT relay addresses corrected automatically | remote or local |
 | VLESS (Xray-core) | UUID | ✅ | ✅ | remote or local |
 | OpenVPN 2.6 (.ovpn) | certificates, plus username/password and encrypted keys if the config needs them | ✅ | ✅ | servers pushed by the VPN server (falls back to the DNS server in Settings) |
 
@@ -86,6 +86,16 @@ The release keystore is in `keystore/proxyflow-release.jks` (password `proxyflow
 ## Pinned versions
 
 AGP 8.7.3 · Gradle 8.11.1 · Kotlin 2.0.21 · KSP 2.0.21-1.0.28 · Compose BOM 2024.12.01 · Room 2.6.1 · DataStore 1.1.1 · Navigation 2.8.5 · Coroutines 1.9.0 · ZXing 3.5.3 / zxing-android-embedded 4.3.0 · Xray-core v26.11.9 · hev-socks5-tunnel 2.9.3 · OpenVPN 2.6 via ics-openvpn v0.7.69 · minSdk 29 (Android 10) · targetSdk 35 (Android 15)
+
+## SOCKS5 + UDP
+
+Every SOCKS5 profile has a **UDP relay** switch, which is on by default (`udp=0` in a `socks5://` link turns it off).
+
+* **Test button:** the profile test sends a real DNS query through the server's UDP relay. The result shows as `UDP ✓ 85 ms`, `UDP ✓ … (NAT fixed)` or `UDP ✗ <reason>`.
+* **On connect:** ProxyFlow checks the UDP relay before the VPN comes up.
+  * **Relay works:** UDP (calls, games, QUIC) goes through the server.
+  * **Server behind NAT:** many servers, such as cloud VMs, answer UDP ASSOCIATE with their *internal* IP, which a phone can't reach, so UDP fails silently in most clients. ProxyFlow detects this. When the server's public address works instead, it puts a small local pass-through (`core/SocksUdpFixer.kt`) between Xray-core and the server that corrects only that address.
+  * **No UDP support:** UDP is blocked for that session so apps fall back to TCP straight away, and the reason is shown on the dashboard and in Connection details. Nothing leaks around the proxy.
 
 ## Testing
 

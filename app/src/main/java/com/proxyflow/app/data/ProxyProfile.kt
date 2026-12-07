@@ -51,6 +51,8 @@ data class ProxyProfile(
     val password: String = "",
     val dnsMode: DnsMode = DnsMode.REMOTE,
     val timeoutSec: Int = 0, // 0 = use global setting
+    /** SOCKS5 only: relay UDP with UDP ASSOCIATE (true) or block UDP so apps fall back to TCP (false). */
+    val udpEnabled: Boolean = true,
     // VLESS
     val uuid: String = "",
     val encryption: String = "none",
@@ -79,6 +81,8 @@ data class ProxyProfile(
     val lastLatencyMs: Int = -1,
     val lastTestError: String? = null,
     val lastTestAt: Long = 0,
+    /** Result of the last UDP test (SOCKS5): "ok:<ms>", "fixed:<ms>" (NAT relay address corrected) or "fail:<reason>". */
+    val lastUdpResult: String? = null,
 ) {
     val hasAuth get() = (protocol == Protocol.HTTP || protocol == Protocol.SOCKS5) && authEnabled && username.isNotEmpty()
 
@@ -87,6 +91,7 @@ data class ProxyProfile(
         put("authEnabled", authEnabled)
         put("dnsMode", dnsMode.name)
         put("timeoutSec", timeoutSec)
+        put("udpEnabled", udpEnabled)
         put("encryption", encryption)
         put("flow", flow)
         put("transport", transport)
@@ -123,6 +128,7 @@ data class ProxyProfile(
             authEnabled = o.optBoolean("authEnabled", false),
             dnsMode = runCatching { DnsMode.valueOf(o.optString("dnsMode", "REMOTE")) }.getOrDefault(DnsMode.REMOTE),
             timeoutSec = o.optInt("timeoutSec", 0),
+            udpEnabled = o.optBoolean("udpEnabled", true),
             encryption = o.optString("encryption", "none"),
             flow = o.optString("flow", ""),
             transport = o.optString("transport", Transport.TCP),

@@ -10,7 +10,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 
-data class TestResult(val latencyMs: Int, val error: String?) {
+data class TestResult(val latencyMs: Int, val error: String?, val udp: String? = null) {
     val ok get() = error == null
 }
 
@@ -65,7 +65,11 @@ object ProxyTester {
         val timeoutMs = (if (p.timeoutSec > 0) p.timeoutSec else settings.connectTimeoutSec) * 1000
         return try {
             when (p.protocol) {
-                Protocol.HTTP, Protocol.SOCKS5 -> TestResult(urlTest(directTunnel(p), timeoutMs), null)
+                Protocol.HTTP -> TestResult(urlTest(directTunnel(p), timeoutMs), null)
+                Protocol.SOCKS5 -> {
+                    val tcp = urlTest(directTunnel(p), timeoutMs)
+                    TestResult(tcp, null, if (p.udpEnabled) socksUdp(p, timeoutMs).encode() else null)
+                }
                 Protocol.OPENVPN -> OpenVpnProbe.test(p, timeoutMs)
                 Protocol.VLESS -> {
                     val inbound = XrayProcess.newInbound()
@@ -87,6 +91,11 @@ object ProxyTester {
             TestResult(-1, friendly(e))
         }
     }
+
+    /** Real UDP ASSOCIATE test against a SOCKS5 profile's server. */
+    fun socksUdp(p: ProxyProfile, timeoutMs: Int): UdpTestResult = Socks5Client.udpTest(
+        p.host.trim(), p.port, if (p.hasAuth) p.username else null, if (p.hasAuth) p.password else null, timeoutMs,
+    )
 
     /** Direct TCP handshake time to the proxy server itself (no proxying). */
     fun tcpPing(host: String, port: Int, timeoutMs: Int = 3000): Int = try {

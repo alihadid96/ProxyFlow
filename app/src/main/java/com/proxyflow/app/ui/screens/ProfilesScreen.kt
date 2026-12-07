@@ -192,6 +192,7 @@ private fun ProfileCard(
                     append(p.displayServer())
                     if (p.protocol == Protocol.VLESS) append(" · ${p.transport.uppercase()} · ${p.security.uppercase()}")
                     else if (p.protocol == Protocol.OPENVPN && p.authEnabled) append(" · login")
+                    if (p.protocol == Protocol.SOCKS5) append(if (p.udpEnabled) " · UDP" else " · TCP only")
                     else if (p.hasAuth) append(" · auth")
                 }
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -209,6 +210,16 @@ private fun ProfileCard(
                             Icon(Icons.Filled.Speed, null, Modifier.size(14.dp), tint = c)
                             Spacer(Modifier.width(4.dp))
                             Text("${p.lastLatencyMs} ms", style = MaterialTheme.typography.labelMedium, color = c, fontWeight = FontWeight.Bold)
+                            p.lastUdpResult?.let { udp ->
+                                val (label, color) = when {
+                                    udp.startsWith("ok:") -> "UDP ✓ ${udp.removePrefix("ok:")} ms" to Success
+                                    udp.startsWith("fixed:") -> "UDP ✓ ${udp.removePrefix("fixed:")} ms (NAT fixed)" to Success
+                                    else -> "UDP ✗ ${udp.removePrefix("fail:")}" to ErrorRed
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(label, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            }
                         }
                     }
                 }

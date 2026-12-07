@@ -10,6 +10,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "profiles")
@@ -27,6 +29,7 @@ data class ProfileEntity(
     val lastLatencyMs: Int = -1,
     val lastTestError: String? = null,
     val lastTestAt: Long = 0,
+    val lastUdpResult: String? = null,
 )
 
 @Dao
@@ -52,16 +55,25 @@ interface ProfileDao {
     @Query("UPDATE profiles SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 
-    @Query("UPDATE profiles SET lastLatencyMs = :latency, lastTestError = :error, lastTestAt = :at WHERE id = :id")
-    suspend fun setTestResult(id: Long, latency: Int, error: String?, at: Long)
+    @Query("UPDATE profiles SET lastLatencyMs = :latency, lastTestError = :error, lastUdpResult = :udp, lastTestAt = :at WHERE id = :id")
+    suspend fun setTestResult(id: Long, latency: Int, error: String?, udp: String?, at: Long)
 }
 
-@Database(entities = [ProfileEntity::class], version = 1, exportSchema = true)
+@Database(entities = [ProfileEntity::class], version = 2, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun profiles(): ProfileDao
 
     companion object {
+        /** 1.2.0: stores the result of the SOCKS5 UDP test. Existing profiles are kept. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE profiles ADD COLUMN lastUdpResult TEXT")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "proxyflow.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "proxyflow.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

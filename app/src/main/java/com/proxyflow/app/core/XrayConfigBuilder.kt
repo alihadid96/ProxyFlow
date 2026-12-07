@@ -25,7 +25,14 @@ object XrayConfigBuilder {
         "100.64.0.0/10", "224.0.0.0/4", "255.255.255.255/32", "fc00::/7", "fe80::/10", "::1/128",
     )
 
-    fun build(p: ProxyProfile, s: AppSettings, inbound: LocalInbound, forTest: Boolean = false): String {
+    /**
+     * @param socksEndpoint SOCKS5 only: connect to this address instead of the profile's server
+     *        (used for [SocksUdpFixer] when the server announces an unreachable UDP relay address).
+     */
+    fun build(
+        p: ProxyProfile, s: AppSettings, inbound: LocalInbound, forTest: Boolean = false,
+        socksEndpoint: Pair<String, Int>? = null,
+    ): String {
         val remoteDns = p.dnsMode == DnsMode.REMOTE
         val root = JSONObject()
         root.put("log", JSONObject().put("loglevel", "warning").put("access", "none").put("dnsLog", false))
@@ -61,7 +68,7 @@ object XrayConfigBuilder {
 
         // ---- Outbounds (first one is the default) ----
         val outbounds = JSONArray()
-        outbounds.put(proxyOutbound(p))
+        outbounds.put(proxyOutbound(p, socksEndpoint))
         outbounds.put(JSONObject().put("tag", "direct").put("protocol", "freedom")
             .put("streamSettings", JSONObject().put("sockopt",
                 JSONObject().put("domainStrategy", if (s.ipv6Mode == Ipv6Mode.PROXY) "UseIP" else "UseIPv4"))))
@@ -77,8 +84,9 @@ object XrayConfigBuilder {
             if (s.bypassLan) rules.put(JSONObject().put("ip", JSONArray(PRIVATE_CIDRS)).put("outboundTag", "direct"))
             if (s.ipv6Mode == Ipv6Mode.BLOCK) rules.put(JSONObject().put("ip", JSONArray().put("::/0")).put("outboundTag", "block"))
         }
-        if (p.protocol == Protocol.HTTP) {
-            // HTTP proxies can only carry TCP (CONNECT). Reject UDP fast so apps fall back to TCP (e.g. QUIC -> TLS).
+        if (p.protocol == Protocol.HTTP || (p.protocol == Protocol.SOCKS5 && !p.udpEnabled)) {
+            // HTTP proxies can only carry TCP (CONNECT), and SOCKS5 UDP may be switched off or unsupported by the
+            // server. Reject UDP fast so apps fall back to TCP (e.g. QUIC -> TLS) instead of timing out.
             rules.put(JSONObject().put("network", "udp").put("outboundTag", "block"))
         }
         root.put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", rules))
@@ -88,7 +96,7 @@ object XrayConfigBuilder {
         return root.toString()
     }
 
-    private fun proxyOutbound(p: ProxyProfile): JSONObject {
+    private fun proxyOutbound(p: ProxyProfile, socksEndpoint: Pair<String, Int>? = null): JSONObject {
         val o = JSONObject().put("tag", "proxy")
         when (p.protocol) {
             Protocol.HTTP -> {
@@ -97,7 +105,7 @@ object XrayConfigBuilder {
                 o.put("protocol", "http").put("settings", st)
             }
             Protocol.SOCKS5 -> {
-                val st = JSONObject().put("address", p.host.trim()).put("port", p.port)
+                val st = JSONObject().put("address", socksEndpoint?.first ?: p.host.trim()).put("port", socksEndpoint?.second ?: p.port)
                 if (p.hasAuth) st.put("user", p.username).put("pass", p.password)
                 o.put("protocol", "socks").put("settings", st)
             }

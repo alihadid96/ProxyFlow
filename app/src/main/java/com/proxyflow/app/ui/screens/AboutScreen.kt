@@ -77,7 +77,7 @@ fun AboutScreen(onBack: () -> Unit) {
                     SectionTitle("Protocol limitations")
                     GlassCard {
                         Text("• HTTP proxies carry TCP only. UDP (QUIC, voice, games) is blocked so apps fall back to TCP.\n" +
-                            "• SOCKS5 UDP needs a server that supports UDP ASSOCIATE.\n" +
+                            "• SOCKS5 UDP needs a server that supports UDP ASSOCIATE; it is checked on every connect and blocked (no leak) if unsupported.\n" +
                             "• VLESS HTTP/2 transport was removed from Xray-core — use XHTTP.\n" +
                             "• \"Allow insecure\" TLS is no longer supported by Xray-core; use certificate pinning.\n" +
                             "• OpenVPN: only tun (layer 3) servers; certificates must be embedded in the .ovpn file. Traffic counters show encrypted link bytes.\n" +
