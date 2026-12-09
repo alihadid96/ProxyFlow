@@ -63,24 +63,24 @@ object LinkCodec {
 
         return when (scheme) {
             "vless" -> parseVless(percentDecode(userInfo), host, port, query, fragment)
-            "socks", "socks5", "socks5h" -> {
+            "socks", "socks5", "socks5h", "socks5+tls", "socks+tls", "socks5s", "socks5-tls" -> {
                 val (u, p) = credentials(userInfo)
+                val tls = scheme.contains("tls") || scheme == "socks5s" || query["security"]?.lowercase() == "tls" || query["tls"] == "1"
                 ProxyProfile(
                     name = fragment.ifEmpty { "SOCKS5 $host" }, protocol = Protocol.SOCKS5, host = host, port = port,
                     authEnabled = u.isNotEmpty(), username = u, password = p,
                     dnsMode = if (scheme == "socks5" && query["dns"] == "local") DnsMode.LOCAL else DnsMode.REMOTE,
                     udpEnabled = query["udp"]?.lowercase() !in setOf("0", "false", "off", "no"),
-                )
+                ).withTls(tls, query, host)
             }
-            "http" -> {
+            "http", "https" -> {
                 val (u, p) = credentials(userInfo)
                 ProxyProfile(
-                    name = fragment.ifEmpty { "HTTP $host" }, protocol = Protocol.HTTP, host = host, port = port,
+                    name = fragment.ifEmpty { "${if (scheme == "https") "HTTPS" else "HTTP"} $host" }, protocol = Protocol.HTTP, host = host, port = port,
                     authEnabled = u.isNotEmpty(), username = u, password = p,
                     dnsMode = if (query["dns"] == "local") DnsMode.LOCAL else DnsMode.REMOTE,
-                )
+                ).withTls(scheme == "https" || query["security"]?.lowercase() == "tls", query, host)
             }
-            "https" -> throw IllegalArgumentException("HTTPS (TLS) proxies are not supported; use HTTP, SOCKS5 or VLESS")
             else -> throw IllegalArgumentException("Unsupported link type \"$scheme\"")
         }
     }
@@ -128,17 +128,33 @@ object LinkCodec {
         ).let { if (type == Transport.GRPC) it.copy(path = "") else it }
     }
 
+    private fun ProxyProfile.withTls(on: Boolean, q: Map<String, String>, host: String): ProxyProfile =
+        if (!on) copy(security = Security.NONE)
+        else copy(
+            security = Security.TLS,
+            sni = q["sni"] ?: q["peer"] ?: host,
+            pinnedCertSha256 = q["pcs"] ?: q["pin"] ?: "",
+            fingerprint = q["fp"]?.ifEmpty { null } ?: "chrome",
+        )
+
     /** Builds a share link. If [includeSecrets] is false, username/password are omitted (HTTP/SOCKS5 only). */
     fun export(p: ProxyProfile, includeSecrets: Boolean = true): String {
         val hp = AddressUtil.hostPort(p.host, p.port)
         val name = percentEncode(p.name)
         return when (p.protocol) {
             Protocol.HTTP, Protocol.SOCKS5 -> {
-                val scheme = if (p.protocol == Protocol.HTTP) "http" else "socks5"
+                val tls = p.security == Security.TLS
+                val scheme = if (p.protocol == Protocol.HTTP) (if (tls) "https" else "http") else "socks5"
                 val auth = if (includeSecrets && p.hasAuth) "${percentEncode(p.username)}:${percentEncode(p.password)}@" else ""
                 val params = buildList {
                     if (p.dnsMode == DnsMode.LOCAL) add("dns=local")
                     if (p.protocol == Protocol.SOCKS5 && !p.udpEnabled) add("udp=0")
+                    if (tls) {
+                        if (p.protocol == Protocol.SOCKS5) add("security=tls")
+                        if (p.sni.isNotBlank() && p.sni != p.host) add("sni=${percentEncode(p.sni)}")
+                        if (p.pinnedCertSha256.isNotBlank()) add("pcs=${percentEncode(p.pinnedCertSha256)}")
+                        if (p.protocol == Protocol.HTTP && p.fingerprint.isNotBlank() && p.fingerprint != "chrome") add("fp=${p.fingerprint}")
+                    }
                 }
                 val q = if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
                 "$scheme://$auth$hp$q#$name"
@@ -270,6 +286,12 @@ object ProfileValidator {
         when (p.protocol) {
             Protocol.HTTP, Protocol.SOCKS5 -> {
                 if (p.authEnabled && p.username.isEmpty()) e += "Username is required when authentication is enabled"
+                if (p.security != Security.NONE && p.security != Security.TLS) e += "HTTP/SOCKS5 proxies support TLS or no security"
+                if (p.security == Security.TLS) {
+                    if (runCatching { TlsClient.parsePins(p.pinnedCertSha256) }.isFailure)
+                        e += "Pinned certificate SHA-256 must be 64 hex characters (comma-separate several)"
+                    if (p.sni.isNotBlank() && !AddressUtil.isValidHost(p.sni.trim())) e += "Server name (SNI) is not a valid host name"
+                }
                 if (p.protocol == Protocol.SOCKS5 && (p.username.toByteArray().size > 255 || p.password.toByteArray().size > 255))
                     e += "SOCKS5 username/password must be at most 255 bytes"
             }

@@ -40,8 +40,8 @@ object ProxyTester {
         val user = if (p.hasAuth) p.username else null
         val pass = if (p.hasAuth) p.password else null
         when (p.protocol) {
-            Protocol.HTTP -> HttpConnectClient.connect(p.host.trim(), p.port, user, pass, target, port, timeout)
-            Protocol.SOCKS5 -> Socks5Client.connect(p.host.trim(), p.port, user, pass, target, port, timeout)
+            Protocol.HTTP -> HttpConnectClient.connect(p.host.trim(), p.port, user, pass, target, port, timeout, TlsClient.options(p))
+            Protocol.SOCKS5 -> Socks5Client.connect(p.host.trim(), p.port, user, pass, target, port, timeout, TlsClient.options(p))
             Protocol.VLESS, Protocol.OPENVPN -> throw IllegalStateException("${p.protocol.label} cannot be used as a plain tunnel")
         }
     }
@@ -95,6 +95,7 @@ object ProxyTester {
     /** Real UDP ASSOCIATE test against a SOCKS5 profile's server. */
     fun socksUdp(p: ProxyProfile, timeoutMs: Int): UdpTestResult = Socks5Client.udpTest(
         p.host.trim(), p.port, if (p.hasAuth) p.username else null, if (p.hasAuth) p.password else null, timeoutMs,
+        tls = TlsClient.options(p),
     )
 
     /** Direct TCP handshake time to the proxy server itself (no proxying). */

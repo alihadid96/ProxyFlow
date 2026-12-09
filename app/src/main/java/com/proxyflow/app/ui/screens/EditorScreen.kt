@@ -185,7 +185,9 @@ fun EditorScreen(vm: MainViewModel, profileId: Long?, onDone: () -> Unit) {
 
                     SectionTitle("Protocol")
                     SegmentedChoice(Protocol.entries.toList(), p.protocol, { it.label }, { proto ->
-                        p = p.copy(protocol = proto)
+                        p = p.copy(protocol = proto,
+                            // REALITY only exists for VLESS
+                            security = if (proto != Protocol.VLESS && p.security == Security.REALITY) Security.NONE else p.security)
                         if (portText.isBlank() || portText == "8080" || portText == "1080" || portText == "443" || portText == "1194") {
                             portText = when (proto) { Protocol.HTTP -> "8080"; Protocol.SOCKS5 -> "1080"; Protocol.VLESS -> "443"; Protocol.OPENVPN -> "1194" }
                         }
@@ -250,6 +252,29 @@ private fun HttpSocksFields(p: ProxyProfile, timeoutText: String, onTimeout: (St
             AppTextField(p.password, { update(p.copy(password = it)) }, "Password", leading = Icons.Filled.Lock, password = true)
             Text("Credentials are encrypted with a key stored in the Android Keystore.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    SectionTitle("TLS")
+    GlassCard {
+        SegmentedChoice(listOf(Security.NONE, Security.TLS), if (p.security == Security.TLS) Security.TLS else Security.NONE,
+            { if (it == Security.TLS) (if (p.protocol == Protocol.HTTP) "HTTPS (TLS)" else "SOCKS5 over TLS") else "Plain" },
+            { update(p.copy(security = it)) })
+        if (p.security == Security.TLS) {
+            AppTextField(p.sni, { update(p.copy(sni = it.trim())) }, "Server name (SNI)", placeholder = p.host.ifBlank { "proxy.example.com" },
+                supporting = "Name on the server's certificate; empty = server address")
+            AppTextField(p.pinnedCertSha256, { update(p.copy(pinnedCertSha256 = it.trim())) }, "Pinned certificate SHA-256 (optional)",
+                supporting = "Needed for self-signed certificates. Get it on the server with: openssl x509 -in cert.pem -noout -fingerprint -sha256")
+            if (p.protocol == Protocol.HTTP) {
+                DropdownField("TLS fingerprint", FINGERPRINTS, p.fingerprint.ifEmpty { "chrome" }, { it }, { update(p.copy(fingerprint = it)) })
+            }
+            Text(
+                if (p.protocol == Protocol.HTTP) "The connection to the proxy (including your username and password) is encrypted."
+                else "The SOCKS5 connection (including your username and password) is encrypted. As in every SOCKS5-over-TLS server, " +
+                    "the UDP relay itself is plain UDP; it is still checked and used if you keep UDP enabled.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (p.authEnabled) {
+            WarningBox("Without TLS your proxy username and password travel unencrypted.")
         }
     }
     SectionTitle("DNS & connection")

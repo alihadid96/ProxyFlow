@@ -10,12 +10,19 @@ W=/tmp/e2e; mkdir -p $W; cd $W
 # ---------- Xray upstream ----------
 curl -sSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
 unzip -o -q xray.zip xray
+# Self-signed certificate for the TLS proxies (HTTPS proxy, SOCKS5 over TLS); the client pins its SHA-256.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout proxy.key -out proxy.crt -days 3 \
+  -subj "/CN=proxy.test" -addext "subjectAltName=DNS:proxy.test" 2>/dev/null
+openssl x509 -in proxy.crt -outform der | sha256sum | cut -d' ' -f1 > pin.txt
+TLS="\"streamSettings\": {\"security\": \"tls\", \"tlsSettings\": {\"certificates\": [{\"certificateFile\": \"$W/proxy.crt\", \"keyFile\": \"$W/proxy.key\"}]}}"
 cat > upstream.json <<JSON
 {
   "log": {"loglevel": "warning", "access": "$W/access.log"},
   "inbounds": [
     {"port": 18080, "listen": "0.0.0.0", "protocol": "http", "settings": {"accounts": [{"user": "huser", "pass": "hpass"}]}},
     {"port": 11080, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "suser", "pass": "spass"}], "udp": true}},
+    {"port": 18443, "listen": "0.0.0.0", "protocol": "http", "settings": {"accounts": [{"user": "huser", "pass": "hpass"}]}, $TLS},
+    {"port": 11443, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "suser", "pass": "spass"}], "udp": true}, $TLS},
     {"port": 11082, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "noauth", "udp": true, "ip": "0.0.0.0"}},
     {"port": 11083, "listen": "0.0.0.0", "protocol": "socks", "settings": {"auth": "noauth", "udp": false}},
     {"port": 14443, "listen": "0.0.0.0", "protocol": "vless", "settings": {"clients": [{"id": "$UUID"}], "decryption": "none"}},

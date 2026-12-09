@@ -76,7 +76,8 @@ fun AboutScreen(onBack: () -> Unit) {
                     }
                     SectionTitle("Protocol limitations")
                     GlassCard {
-                        Text("• HTTP proxies carry TCP only. UDP (QUIC, voice, games) is blocked so apps fall back to TCP.\n" +
+                        Text("• HTTP/HTTPS and SOCKS5 can use TLS to the proxy (certificates verified or pinned, never skipped).\n" +
+                            "• HTTP proxies carry TCP only. UDP (QUIC, voice, games) is blocked so apps fall back to TCP.\n" +
                             "• SOCKS5 UDP needs a server that supports UDP ASSOCIATE; it is checked on every connect and blocked (no leak) if unsupported.\n" +
                             "• VLESS HTTP/2 transport was removed from Xray-core — use XHTTP.\n" +
                             "• \"Allow insecure\" TLS is no longer supported by Xray-core; use certificate pinning.\n" +

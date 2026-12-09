@@ -4,8 +4,8 @@ ProxyFlow sends **all of your phone's traffic** (or only the apps you pick) thro
 
 | Protocol | Auth | TCP | UDP | DNS |
 |---|---|---|---|---|
-| HTTP (CONNECT) | none / username + password (Basic) | ✅ | ❌ blocked (HTTP proxies can't carry UDP), so apps fall back to TCP | through the proxy over DoH/TCP |
-| SOCKS5 | none / username + password (RFC 1929) | ✅ | ✅ UDP ASSOCIATE (can be switched off per profile), checked on every connect, NAT relay addresses corrected automatically | remote or local |
+| HTTP (CONNECT), plain or **HTTPS (TLS)** | none / username + password (Basic) | ✅ | ❌ blocked (HTTP proxies can't carry UDP), so apps fall back to TCP | through the proxy over DoH/TCP |
+| SOCKS5, plain or **over TLS** | none / username + password (RFC 1929) | ✅ | ✅ UDP ASSOCIATE (can be switched off per profile), checked on every connect, NAT relay addresses corrected automatically | remote or local |
 | VLESS (Xray-core) | UUID | ✅ | ✅ | remote or local |
 | OpenVPN 2.6 (.ovpn) | certificates, plus username/password and encrypted keys if the config needs them | ✅ | ✅ | servers pushed by the VPN server (falls back to the DNS server in Settings) |
 
@@ -86,6 +86,14 @@ The release keystore is in `keystore/proxyflow-release.jks` (password `proxyflow
 ## Pinned versions
 
 AGP 8.7.3 · Gradle 8.11.1 · Kotlin 2.0.21 · KSP 2.0.21-1.0.28 · Compose BOM 2024.12.01 · Room 2.6.1 · DataStore 1.1.1 · Navigation 2.8.5 · Coroutines 1.9.0 · ZXing 3.5.3 / zxing-android-embedded 4.3.0 · Xray-core v26.11.9 · hev-socks5-tunnel 2.9.3 · OpenVPN 2.6 via ics-openvpn v0.7.69 · minSdk 29 (Android 10) · targetSdk 35 (Android 15)
+
+## HTTPS proxies and SOCKS5 over TLS
+
+HTTP and SOCKS5 profiles each have a **TLS** option. It encrypts the connection to the proxy, including your proxy username and password.
+
+* **Links:** `https://user:pass@host:443` for an HTTPS proxy. For SOCKS5 over TLS use `socks5://…?security=tls` (`socks5+tls://` and `socks5s://` also work). Optional parameters are `sni=` and `pcs=` (pinned certificate SHA-256).
+* **Certificate checks:** certificates are always verified, either by the system's trusted CAs plus the server name (SNI), or by **pinning** for self-signed servers (`openssl x509 -in cert.pem -noout -fingerprint -sha256`). Turning verification off isn't offered.
+* **How each one connects:** an HTTPS proxy goes through Xray-core's TLS (with a uTLS fingerprint, Chrome by default). SOCKS5 over TLS goes through ProxyFlow's local `SocksBridge`. It runs TLS to the server, while the UDP relay stays plain UDP as the protocol defines, so **UDP keeps working**. Xray-core alone would wrap the UDP packets in TLS too, and that fails.
 
 ## SOCKS5 + UDP
 

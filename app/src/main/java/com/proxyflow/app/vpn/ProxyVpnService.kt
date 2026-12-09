@@ -200,23 +200,36 @@ class ProxyVpnService : VpnService() {
             when (p.protocol) {
                 Protocol.HTTP -> setUdp("Blocked — HTTP proxies can only carry TCP; apps fall back to TCP", false)
                 Protocol.VLESS -> setUdp("Carried by VLESS", true)
-                Protocol.SOCKS5 -> if (!p.udpEnabled) {
-                    setUdp("Off for this profile — apps fall back to TCP", false)
-                } else {
-                    VpnState.setStatus { it.copy(message = "Checking SOCKS5 UDP relay…") }
-                    val u = ProxyTester.socksUdp(p, timeoutMs)
-                    when {
-                        u.ok && !u.needsFix -> setUdp("Relayed by the SOCKS5 server (UDP ASSOCIATE, ${u.ms} ms)", true)
-                        u.ok -> {
-                            // Server announced an unreachable (NAT/private) relay address; correct it locally.
-                            val ip = java.net.InetAddress.getByName(p.host.trim())
-                            udpFixer = com.proxyflow.app.core.SocksUdpFixer(ip, p.port) { VpnState.log(it) }.start()
-                            setUdp("Relayed (${u.ms} ms) — the server announced ${u.announced}, corrected to ${ip.hostAddress}", true)
+                Protocol.SOCKS5 -> {
+                    val tls = com.proxyflow.app.core.TlsClient.options(p)
+                    val serverIp = java.net.InetAddress.getByName(p.host.trim())
+                    var relay: java.net.InetAddress? = null
+                    var bridgeNeeded = tls != null // SOCKS5 over TLS always goes through the local bridge
+                    if (!p.udpEnabled) {
+                        setUdp("Off for this profile — apps fall back to TCP", false)
+                    } else {
+                        VpnState.setStatus { it.copy(message = "Checking SOCKS5 UDP relay…") }
+                        val u = ProxyTester.socksUdp(p, timeoutMs)
+                        when {
+                            u.ok && !u.needsFix -> {
+                                relay = runCatching { java.net.InetAddress.getByName(u.relay) }.getOrNull()
+                                setUdp("Relayed by the SOCKS5 server (UDP ASSOCIATE, ${u.ms} ms)", true)
+                            }
+                            u.ok -> {
+                                // Server announced an unreachable (NAT/private) relay address; correct it locally.
+                                relay = runCatching { java.net.InetAddress.getByName(u.relay) }.getOrNull() ?: serverIp
+                                bridgeNeeded = true
+                                setUdp("Relayed (${u.ms} ms) — the server announced ${u.announced}, corrected to ${relay.hostAddress}", true)
+                            }
+                            else -> {
+                                xrayProfile = p.copy(udpEnabled = false)
+                                setUdp("Blocked — ${u.error}. Apps fall back to TCP", false)
+                            }
                         }
-                        else -> {
-                            xrayProfile = p.copy(udpEnabled = false)
-                            setUdp("Blocked — ${u.error}. Apps fall back to TCP", false)
-                        }
+                    }
+                    if (bridgeNeeded) {
+                        udpFixer = com.proxyflow.app.core.SocksBridge(serverIp, p.port, tls, relay) { VpnState.log(it) }.start()
+                        if (tls != null) VpnState.log("SOCKS5 over TLS to ${tls.serverName}" + if (tls.pins.isNotEmpty()) " (pinned certificate)" else "")
                     }
                 }
                 Protocol.OPENVPN -> Unit
@@ -497,7 +510,7 @@ class ProxyVpnService : VpnService() {
 
     /** Profile as given to Xray this session (SOCKS5 UDP may be switched off if the server lacks UDP). */
     private var xrayProfile: ProxyProfile? = null
-    private var udpFixer: com.proxyflow.app.core.SocksUdpFixer? = null
+    private var udpFixer: com.proxyflow.app.core.SocksBridge? = null
 
     private fun startXray(p: ProxyProfile, ib: LocalInbound) {
         val eff = xrayProfile ?: p

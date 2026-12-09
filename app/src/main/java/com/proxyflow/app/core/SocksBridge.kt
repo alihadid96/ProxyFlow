@@ -11,7 +11,11 @@ import java.util.Collections
 import kotlin.concurrent.thread
 
 /**
- * Local SOCKS5 pass-through that corrects the UDP relay address of servers behind NAT.
+ * Local SOCKS5 bridge between Xray-core and the real server. It is used for two things:
+ *
+ * 1. SOCKS5 over TLS: the bridge speaks TLS to the server ([tls]) while Xray talks plain SOCKS5 to the bridge.
+ *    Xray cannot do this itself for UDP — it would wrap the (always plain) UDP relay packets in TLS too.
+ * 2. Correcting the UDP relay address of servers behind NAT:
  *
  * Many SOCKS5 servers (e.g. on cloud VMs with 1:1 NAT) answer UDP ASSOCIATE with their *internal* IP,
  * which a phone cannot reach, so UDP silently fails. Xray-core only replaces 0.0.0.0, not private
@@ -20,13 +24,20 @@ import kotlin.concurrent.thread
  * rewrites only BND.ADDR in successful UDP ASSOCIATE replies to [upstream]'s address (port unchanged).
  * After the handshake, data is piped untouched. Credentials pass through, they are never inspected or stored.
  */
-class SocksUdpFixer(private val upstream: InetAddress, private val upstreamPort: Int, private val log: (String) -> Unit = {}) {
+class SocksBridge(
+    private val upstream: InetAddress,
+    private val upstreamPort: Int,
+    private val tls: TlsOptions? = null,
+    /** Where UDP really has to go (verified by the pre-flight UDP test); null = upstream when BND is 0.0.0.0. */
+    private val udpRelay: InetAddress? = null,
+    private val log: (String) -> Unit = {},
+) {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val open = Collections.synchronizedSet(mutableSetOf<Socket>())
     @Volatile private var running = true
     val port: Int get() = server.localPort
 
-    fun start(): SocksUdpFixer {
+    fun start(): SocksBridge {
         thread(name = "socks-udp-fixer", isDaemon = true) {
             while (running) {
                 val c = runCatching { server.accept() }.getOrNull() ?: break
@@ -44,10 +55,11 @@ class SocksUdpFixer(private val upstream: InetAddress, private val upstreamPort:
 
     private fun handle(client: Socket) {
         open += client
-        val up = Socket()
+        var up = Socket()
         try {
             up.tcpNoDelay = true
             up.connect(InetSocketAddress(upstream, upstreamPort), 15_000)
+            if (tls != null) up = TlsClient.wrap(up, upstreamPort, tls, 15_000).also { it.soTimeout = 0 }
             open += up
             val ci = DataInputStream(client.getInputStream()); val co = client.getOutputStream()
             val ui = DataInputStream(up.getInputStream()); val uo = up.getOutputStream()
@@ -74,11 +86,14 @@ class SocksUdpFixer(private val upstream: InetAddress, private val upstreamPort:
             // reply: VER REP RSV ATYP BND.ADDR BND.PORT
             val repHead = ByteArray(4).also { ui.readFully(it) }
             val addr = readAddress(ui, repHead[3].toInt())
-            if (cmd == Socks5Client.CMD_UDP_ASSOCIATE && repHead[1].toInt() == 0) {
-                val ip = upstream.address
+            val bndAny = repHead[3].toInt() == 1 && addr.copyOfRange(0, 4).all { it.toInt() == 0 } ||
+                repHead[3].toInt() == 4 && addr.copyOfRange(0, 16).all { it.toInt() == 0 }
+            val relay = udpRelay ?: if (bndAny) upstream else null
+            if (cmd == Socks5Client.CMD_UDP_ASSOCIATE && repHead[1].toInt() == 0 && relay != null) {
+                val ip = relay.address
                 val port = addr.copyOfRange(addr.size - 2, addr.size)
                 co.write(byteArrayOf(repHead[0], 0, 0, if (ip.size == 4) 1 else 4) + ip + port)
-                log("UDP relay address corrected to ${upstream.hostAddress}:${((port[0].toInt() and 0xFF) shl 8) or (port[1].toInt() and 0xFF)}")
+                log("UDP relay address set to ${relay.hostAddress}:${((port[0].toInt() and 0xFF) shl 8) or (port[1].toInt() and 0xFF)}")
             } else {
                 co.write(repHead + addr)
             }

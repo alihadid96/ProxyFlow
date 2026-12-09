@@ -40,6 +40,12 @@ internal fun openTcp(host: String, port: Int, timeoutMs: Int): Socket {
     }
 }
 
+/** TCP connection to the proxy, wrapped in TLS when [tls] is set (HTTPS proxy / SOCKS5 over TLS). */
+internal fun openSecure(host: String, port: Int, timeoutMs: Int, tls: TlsOptions?): Socket {
+    val s = openTcp(host, port, timeoutMs)
+    return if (tls == null) s else TlsClient.wrap(s, port, tls, timeoutMs)
+}
+
 private fun InputStream.readFully(n: Int): ByteArray {
     val buf = ByteArray(n)
     var off = 0
@@ -62,6 +68,8 @@ data class UdpTestResult(
     val needsFix: Boolean = false,
     val announced: String = "",
     val error: String? = null,
+    /** The relay IP that actually answered. */
+    val relay: String = "",
 ) {
     /** Compact form stored with the profile: ok:<ms> | fixed:<ms> | fail:<reason>. */
     fun encode(): String = when {
@@ -78,9 +86,9 @@ object Socks5Client {
 
     fun connect(
         proxyHost: String, proxyPort: Int, username: String?, password: String?,
-        destHost: String, destPort: Int, timeoutMs: Int,
+        destHost: String, destPort: Int, timeoutMs: Int, tls: TlsOptions? = null,
     ): Socket {
-        val s = openTcp(proxyHost, proxyPort, timeoutMs)
+        val s = openSecure(proxyHost, proxyPort, timeoutMs, tls)
         try {
             handshake(s, username, password)
             request(s, CMD_CONNECT, destHost, destPort)
@@ -162,12 +170,13 @@ object Socks5Client {
     fun udpTest(
         proxyHost: String, proxyPort: Int, username: String?, password: String?, timeoutMs: Int,
         target: InetSocketAddress = InetSocketAddress(InetAddress.getByName("1.1.1.1"), 53),
+        tls: TlsOptions? = null,
     ): UdpTestResult {
         val proxyIp = try { InetAddress.getByName(proxyHost) } catch (e: Exception) {
             return UdpTestResult(false, error = "Cannot resolve proxy host \"$proxyHost\"")
         }
         val control = try {
-            openTcp(proxyIp.hostAddress!!, proxyPort, timeoutMs).also { handshake(it, username, password) }
+            openSecure(proxyIp.hostAddress!!, proxyPort, timeoutMs, tls).also { handshake(it, username, password) }
         } catch (e: ProxyException) { return UdpTestResult(false, error = e.message)
         } catch (e: Exception) { return UdpTestResult(false, error = "SOCKS5 handshake failed: ${e.message ?: e.javaClass.simpleName}") }
         try {
@@ -198,7 +207,7 @@ object Socks5Client {
             for ((relay, fix) in candidates) {
                 try {
                     val ms = udpRoundTrip(InetSocketAddress(relay, bnd.port), target, perTry)
-                    return UdpTestResult(true, ms, needsFix = fix, announced = announced)
+                    return UdpTestResult(true, ms, needsFix = fix, announced = announced, relay = relay.hostAddress ?: "")
                 } catch (e: java.net.SocketTimeoutException) {
                     lastErr = "no UDP reply from relay $announced (server or firewall blocks the UDP relay)"
                 } catch (e: Exception) {
@@ -264,9 +273,9 @@ object Socks5Client {
 object HttpConnectClient {
     fun connect(
         proxyHost: String, proxyPort: Int, username: String?, password: String?,
-        destHost: String, destPort: Int, timeoutMs: Int,
+        destHost: String, destPort: Int, timeoutMs: Int, tls: TlsOptions? = null,
     ): Socket {
-        val s = openTcp(proxyHost, proxyPort, timeoutMs)
+        val s = openSecure(proxyHost, proxyPort, timeoutMs, tls)
         try {
             val target = AddressUtil.hostPort(destHost, destPort)
             val sb = StringBuilder()

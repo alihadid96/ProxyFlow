@@ -27,7 +27,7 @@ object XrayConfigBuilder {
 
     /**
      * @param socksEndpoint SOCKS5 only: connect to this address instead of the profile's server
-     *        (used for [SocksUdpFixer] when the server announces an unreachable UDP relay address).
+     *        (used for [SocksBridge] when the server announces an unreachable UDP relay address).
      */
     fun build(
         p: ProxyProfile, s: AppSettings, inbound: LocalInbound, forTest: Boolean = false,
@@ -103,11 +103,16 @@ object XrayConfigBuilder {
                 val st = JSONObject().put("address", p.host.trim()).put("port", p.port)
                 if (p.hasAuth) st.put("user", p.username).put("pass", p.password)
                 o.put("protocol", "http").put("settings", st)
+                // HTTPS proxy: TLS to the proxy itself (CONNECT needs HTTP/1.1, so ALPN is fixed).
+                if (p.security == Security.TLS) o.put("streamSettings", proxyTls(p, JSONArray().put("http/1.1")))
             }
             Protocol.SOCKS5 -> {
                 val st = JSONObject().put("address", socksEndpoint?.first ?: p.host.trim()).put("port", socksEndpoint?.second ?: p.port)
                 if (p.hasAuth) st.put("user", p.username).put("pass", p.password)
                 o.put("protocol", "socks").put("settings", st)
+                // SOCKS5 over TLS: in the app TLS is done by SocksBridge (socksEndpoint), so UDP keeps working.
+                // Without a bridge (config tests) Xray does TLS itself, which is fine for TCP.
+                if (p.security == Security.TLS && socksEndpoint == null) o.put("streamSettings", proxyTls(p, null))
             }
             Protocol.OPENVPN -> throw IllegalArgumentException("OpenVPN profiles do not use Xray-core")
             Protocol.VLESS -> {
@@ -121,6 +126,14 @@ object XrayConfigBuilder {
             }
         }
         return o
+    }
+
+    private fun proxyTls(p: ProxyProfile, alpn: JSONArray?): JSONObject {
+        val tls = JSONObject().put("serverName", p.sni.trim().ifEmpty { p.host.trim() })
+        if (p.fingerprint.isNotEmpty()) tls.put("fingerprint", p.fingerprint)
+        if (alpn != null) tls.put("alpn", alpn)
+        if (p.pinnedCertSha256.isNotBlank()) tls.put("pinnedPeerCertSha256", p.pinnedCertSha256.trim())
+        return JSONObject().put("network", "raw").put("security", "tls").put("tlsSettings", tls)
     }
 
     private fun splitList(s: String) = JSONArray(s.split(',').map { it.trim() }.filter { it.isNotEmpty() })

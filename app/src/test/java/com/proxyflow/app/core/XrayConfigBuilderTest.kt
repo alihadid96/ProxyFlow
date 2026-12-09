@@ -50,6 +50,22 @@ class XrayConfigBuilderTest {
         assertEquals("1.1.1.1", local.getJSONObject("dns").getJSONArray("servers").getString(0))
     }
 
+    @Test fun tlsProxies() {
+        val pin = "ab".repeat(32)
+        val h = write("client-https-syntax", LinkCodec.parse("https://u:p@proxy.example.com:443?pcs=$pin#h"))
+        val ss = h.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+        assertEquals("tls", ss.getString("security"))
+        assertEquals("http/1.1", ss.getJSONObject("tlsSettings").getJSONArray("alpn").getString(0))
+        assertEquals(pin, ss.getJSONObject("tlsSettings").getString("pinnedPeerCertSha256"))
+        val s = write("client-socks-tls-syntax", LinkCodec.parse("socks5://u:p@proxy.example.com:1443?security=tls&sni=proxy.test#s"))
+        assertEquals("proxy.test", s.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings").getJSONObject("tlsSettings").getString("serverName"))
+        // In the app SOCKS5-over-TLS goes through SocksBridge: Xray talks plain SOCKS5 to 127.0.0.1.
+        val viaBridge = JSONObject(XrayConfigBuilder.build(LinkCodec.parse("socks5://proxy.example.com:1443?security=tls#b"), settings, inbound, socksEndpoint = "127.0.0.1" to 40000))
+        val o = viaBridge.getJSONArray("outbounds").getJSONObject(0)
+        assertFalse(o.has("streamSettings"))
+        assertEquals("127.0.0.1", o.getJSONObject("settings").getString("address"))
+    }
+
     @Test fun vlessProfiles() {
         val tcp = write("client-vless-tcp", LinkCodec.parse("vless://5783a3e7-e373-51cd-8642-c83782b807c5@127.0.0.1:14443?type=tcp&security=none#t"))
         val ss = tcp.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")

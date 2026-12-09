@@ -18,13 +18,14 @@ import kotlin.concurrent.thread
  * Real SOCKS5 UDP ASSOCIATE tests against an in-process RFC 1928 server with a working UDP relay
  * (forwarding to a local UDP echo service standing in for a DNS server).
  */
-class SocksUdpTest {
+open class SocksUdpTest {
     private val closeables = mutableListOf<AutoCloseable>()
     private val lo = InetAddress.getByName("127.0.0.1")
 
-    @After fun tearDown() { closeables.forEach { runCatching { it.close() } } }
+    @After fun tearDown0() = tearDown()
+    fun tearDown() { closeables.forEach { runCatching { it.close() } } }
 
-    private fun echoServer(): InetSocketAddress {
+    internal fun echoServer(): InetSocketAddress {
         val ds = DatagramSocket(0, lo); closeables += ds
         thread(isDaemon = true) {
             val buf = ByteArray(2048)
@@ -37,8 +38,11 @@ class SocksUdpTest {
     }
 
     /** @param announce BND.ADDR to announce in the UDP ASSOCIATE reply (null = the real relay IP 127.0.0.1). */
-    private fun socksServer(announce: String?, udpSupported: Boolean = true, user: String? = null, pass: String? = null): Int {
-        val ss = ServerSocket(0, 50, lo); closeables += ss
+    internal fun socksServer(
+        announce: String?, udpSupported: Boolean = true, user: String? = null, pass: String? = null,
+        ssf: javax.net.ssl.SSLServerSocketFactory? = null,
+    ): Int {
+        val ss = ssf?.createServerSocket(0, 50, lo) ?: ServerSocket(0, 50, lo); closeables += ss
         thread(isDaemon = true) {
             while (!ss.isClosed) {
                 val c = runCatching { ss.accept() }.getOrNull() ?: break
@@ -117,7 +121,7 @@ class SocksUdpTest {
 
     @Test fun fixerRewritesRelayAddressAndPassesAuth() {
         val port = socksServer("10.255.255.1", user = "alice", pass = "s3cret")
-        val fixer = SocksUdpFixer(lo, port).start()
+        val fixer = SocksBridge(lo, port, udpRelay = lo).start()
         try {
             // Through the fixer the announced address is the server's real one, so UDP works without fallback.
             val r = Socks5Client.udpTest("127.0.0.1", fixer.port, "alice", "s3cret", 3000, echoServer())
@@ -135,4 +139,27 @@ class SocksUdpTest {
         assertTrue(LinkCodec.parse("socks5://h.example:1080#y").udpEnabled)
         assertFalse(LinkCodec.parse(LinkCodec.export(off)).udpEnabled)
     }
+}
+
+/** Self-signed certificate for "proxy.test", generated with the JDK's keytool for each test run. */
+object TestCerts {
+    val dir: java.io.File by lazy { kotlin.io.path.createTempDirectory("pf-tls").toFile() }
+    private const val PASS = "changeit"
+    val keyStore: java.security.KeyStore by lazy {
+        val ks = java.io.File(dir, "proxy.p12")
+        val keytool = java.io.File(System.getProperty("java.home"), "bin/keytool").absolutePath
+        val p = ProcessBuilder(keytool, "-genkeypair", "-alias", "proxy", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=proxy.test", "-ext", "SAN=dns:proxy.test", "-validity", "3",
+            "-keystore", ks.absolutePath, "-storetype", "PKCS12", "-storepass", PASS, "-keypass", PASS)
+            .redirectErrorStream(true).start()
+        check(p.waitFor() == 0) { p.inputStream.bufferedReader().readText() }
+        java.security.KeyStore.getInstance("PKCS12").apply { ks.inputStream().use { load(it, PASS.toCharArray()) } }
+    }
+    val sha256: String by lazy { TlsClient.sha256Hex(keyStore.getCertificate("proxy").encoded) }
+    val serverFactory: javax.net.ssl.SSLServerSocketFactory by lazy {
+        val kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm())
+        kmf.init(keyStore, PASS.toCharArray())
+        javax.net.ssl.SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }.serverSocketFactory
+    }
+    fun pinned() = TlsOptions("proxy.test", TlsClient.parsePins(sha256))
 }

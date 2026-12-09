@@ -143,7 +143,7 @@ jobs:
         run: |
           TAG="build-${{ github.run_number }}"
           ls -la dist
-          gh release create "$TAG" dist/app-*.apk dist/*.txt --title "ProxyFlow 1.2.0 (build ${{ github.run_number }})" \
+          gh release create "$TAG" dist/app-*.apk dist/*.txt --title "ProxyFlow 1.3.0 (build ${{ github.run_number }})" \
             --notes "Automated build from ${{ github.sha }}. On-device emulator test: $E2E. Install app-arm64-v8a-release.apk on most modern phones, or app-universal-release.apk if unsure." \
             --target "${{ github.sha }}"
 

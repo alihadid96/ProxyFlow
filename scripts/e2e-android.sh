@@ -193,6 +193,19 @@ udp_case "SOCKS5 with UDP switched off (udp=0)"   "socks5://10.0.2.2:11082?udp=0
 udp_case "HTTP proxy: UDP blocked, no leak"       "http://huser:hpass@10.0.2.2:18080#ci-http-udp"  blocked "Blocked.*HTTP"
 udp_case "VLESS carries UDP"                      "vless://$UUID@10.0.2.2:14443?type=tcp&security=none#ci-vless-udp" ok "Carried by VLESS"
 
+# ---- TLS: HTTPS proxy and SOCKS5 over TLS (self-signed certificate, pinned) ----
+PIN=$(cat $W/pin.txt); ZERO=$(printf '0%.0s' $(seq 1 64))
+log "Server certificate SHA-256 (pinned by the client): $PIN"
+run_case "HTTPS proxy (HTTP + TLS, pinned cert)" ok xray link "https://huser:hpass@10.0.2.2:18443?sni=proxy.test&pcs=$PIN#ci-https"
+udp_case "SOCKS5 over TLS + UDP" "socks5://suser:spass@10.0.2.2:11443?security=tls&sni=proxy.test&pcs=$PIN#ci-socks-tls" ok "Relayed"
+profile_test "Profile test: HTTPS proxy"            "https://huser:hpass@10.0.2.2:18443?sni=proxy.test&pcs=$PIN#t4" "tcp=[0-9]+ error=null"
+profile_test "Profile test: SOCKS5 over TLS + UDP"  "socks5://suser:spass@10.0.2.2:11443?security=tls&sni=proxy.test&pcs=$PIN#t5" "error=null udp=(ok|fixed):[0-9]+"
+run_case "HTTPS proxy, wrong pinned certificate"  "error:does not match the pinned" - link "https://huser:hpass@10.0.2.2:18443?sni=proxy.test&pcs=$ZERO#ci-badpin"
+run_case "HTTPS proxy, self-signed without pin"   "error:TLS handshake failed" - link "https://huser:hpass@10.0.2.2:18443?sni=proxy.test#ci-nopin"
+run_case "HTTPS proxy, wrong password"            "error:authentication" - link "https://huser:WRONG@10.0.2.2:18443?sni=proxy.test&pcs=$PIN#ci-https-badpw"
+run_case "SOCKS5 over TLS, wrong password"        "error:authentication" - link "socks5://suser:WRONG@10.0.2.2:11443?security=tls&sni=proxy.test&pcs=$PIN#ci-stls-badpw"
+run_case "TLS client on a plain proxy port"       "error:TLS" - link "https://huser:hpass@10.0.2.2:18080?sni=proxy.test&pcs=$PIN#ci-tls-mismatch"
+
 # ---- Switching between Wi-Fi and mobile data while connected (VLESS) ----
 KEEP=1 run_case "VLESS before network switch" ok xray link "vless://$UUID@10.0.2.2:14443?type=tcp&security=none#ci-switch"
 adb shell svc wifi disable; sleep 10

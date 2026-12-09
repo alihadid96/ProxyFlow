@@ -192,6 +192,7 @@ private fun ProfileCard(
                     append(p.displayServer())
                     if (p.protocol == Protocol.VLESS) append(" · ${p.transport.uppercase()} · ${p.security.uppercase()}")
                     else if (p.protocol == Protocol.OPENVPN && p.authEnabled) append(" · login")
+                    if ((p.protocol == Protocol.HTTP || p.protocol == Protocol.SOCKS5) && p.security == com.proxyflow.app.data.Security.TLS) append(" · TLS")
                     if (p.protocol == Protocol.SOCKS5) append(if (p.udpEnabled) " · UDP" else " · TCP only")
                     else if (p.hasAuth) append(" · auth")
                 }
